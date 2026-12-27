@@ -34,8 +34,6 @@ class MlmApp : org.telegram.messenger.ApplicationLoader() {
                 override fun latest(): String? = com.mlmvpn.scanner.update.UpdateChecker.latestKnown(app)
                 override fun openUpdate(context: android.content.Context): Boolean = false
             })
-            // the heart beside Gereh's menu: MLMVPN's support page
-            org.mlmvpn.chat.bridge.GerehHost.setSupport("https://donito.me/ehsan2noven")
             super.onCreate() // Telegram's own start-up (ApplicationLoader)
             // a stopped storage queue left every chat loading for good (S26, 27 Oct 2026)
             CrashReporter.watchChatQueues(this)

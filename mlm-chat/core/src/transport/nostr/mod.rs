@@ -26,7 +26,6 @@ use ws::{Split, Stage, Ws};
 /// on Irancell (A50, 26 Oct 2026; fastest subscription first), so phones on the two networks keep
 /// the same ones; then those open on one of them; the rest last.
 pub const RELAYS: &[&str] = &[
-    "wss://203.0.113.10",
     "wss://nos.lol",
     "wss://nostr.mom",
     "wss://relay.snort.social",
@@ -47,9 +46,8 @@ pub const RELAYS: &[&str] = &[
     "wss://relay.current.fyi",
 ];
 
-/// Our own relays (T54): a self-signed certificate on an IP address, no domain and no outside CA.
-/// The host and the SHA-256 of its certificate, which is checked instead of the web's roots.
-pub const PINNED: &[(&str, &str)] = &[("203.0.113.10", "0000000000000000000000000000000000000000000000000000000000000000")];
+/// Upstream pinned relays removed in this standalone customized build.
+pub const PINNED: &[(&str, &str)] = &[];
 
 /// The pinned certificate hash for `host`, if it is one of our own relays.
 pub fn pinned_sha256(host: &str) -> Option<[u8; 32]> {
@@ -142,10 +140,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn our_relay_comes_first_with_its_certificate_pinned() {
-        let host = relay_name(RELAYS[0]);
-        let pin = pinned_sha256(host).expect("the first relay is ours, with a pin");
-        assert_eq!(hex::encode(pin), PINNED[0].1);
+    fn no_upstream_pinned_relays_in_standalone_build() {
+        assert!(PINNED.is_empty());
         assert!(pinned_sha256("nos.lol").is_none(), "public relays keep the web's roots");
     }
 }

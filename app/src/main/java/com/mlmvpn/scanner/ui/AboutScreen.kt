@@ -223,17 +223,24 @@ fun AboutScreen(
             )
         }
 
-        // Right under the description: supporting the app, in the phone's own browser.
+        // Independent standalone GPLv3 build notice (retaining original developer credit below).
         Spacer(Modifier.height(12.dp))
         SettingsGroup {
             SettingsRow(
-                title = if (isFa) "حمایت از ما" else "Support us",
-                subtitle = "donito.me/ehsan2noven",
-                icon = Icons.Default.Favorite,
-                tint = androidx.compose.ui.graphics.Color(0xFFFF2D55),
-                onClick = { com.mlmvpn.scanner.utils.Donate.open(context) },
+                title = if (isFa) "نسخهٔ مستقل و بدون سرور" else "Standalone Server-Free Build",
+                subtitle = com.mlmvpn.scanner.BuildConfig.UPDATE_REPO,
+                icon = Icons.Default.Code,
+                tint = Ios.Blue,
+                onClick = { open("https://github.com/${com.mlmvpn.scanner.BuildConfig.UPDATE_REPO}") },
             )
         }
+        SettingsFooter(
+            if (isFa) {
+                "بر پایهٔ کد متن‌باز mlmvpn (مجوز GNU GPLv3). اتصال به سرورها، گزارش خطا، آمار و لایسنس نسخهٔ اصلی در این بیلد غیرفعال است."
+            } else {
+                "Based on open-source mlmvpn (GNU GPLv3). Upstream servers, crash reporting, telemetry, and trial endpoints are disabled in this build."
+            }
+        )
 
         SettingsSectionHeader(if (isFa) "ارتباط با ما" else "LINKS")
         SettingsGroup {

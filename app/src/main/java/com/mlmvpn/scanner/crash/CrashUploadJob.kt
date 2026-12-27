@@ -56,6 +56,7 @@ class CrashUploadJob : JobService() {
          * and the process the job starts in runs CrashReporter.install, which calls this.
          */
         fun schedule(context: Context) {
+            if (com.mlmvpn.scanner.crash.CrashClient.ENDPOINT.isBlank()) return
             try {
                 val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
                 if (scheduler.getPendingJob(JOB_ID) != null) return

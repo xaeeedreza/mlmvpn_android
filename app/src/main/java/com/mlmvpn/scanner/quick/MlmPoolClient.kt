@@ -45,7 +45,8 @@ object MlmPoolClient {
      * update -- D1's free allowance is per account, and at roughly sixteen thousand daily users
      * this one runs out.
      */
-    private const val DEFAULT_ENDPOINT = "https://pool.redacted.invalid"
+    /** Upstream shared pool disabled by default in this standalone build. */
+    private const val DEFAULT_ENDPOINT = ""
 
     /** Marks nodes that came from the pool, so the rest of the app can treat them as locked. */
     const val SOURCE = "mlmvpn"
@@ -111,6 +112,7 @@ object MlmPoolClient {
      * condemning a config is the rule -- and nothing more than that.
      */
     private suspend fun identity(context: Context): Identity? = withContext(Dispatchers.IO) {
+        if (endpoint(context).isBlank()) return@withContext null
         val p = prefs(context)
         val id = p.getString(KEY_ID, null)
         val secret = p.getString(KEY_SECRET, null)
@@ -172,6 +174,7 @@ object MlmPoolClient {
      * pool keeps growing. The client's job is only to race them.
      */
     suspend fun fetch(context: Context): List<QuickNode> = withContext(Dispatchers.IO) {
+        if (endpoint(context).isBlank()) return@withContext emptyList()
         val who = identity(context) ?: return@withContext emptyList()
         try {
             client.newCall(signed(context, who, "/list", null).get().build()).execute().use { res ->
@@ -216,7 +219,7 @@ object MlmPoolClient {
      * Fire and forget -- the caller never waits on this, and a failure is not worth surfacing.
      */
     suspend fun report(context: Context, results: List<Result>) = withContext(Dispatchers.IO) {
-        if (results.isEmpty()) return@withContext
+        if (endpoint(context).isBlank() || results.isEmpty()) return@withContext
         val who = identity(context) ?: return@withContext
         try {
             val payload = JSONObject().put("results", JSONArray().apply {
@@ -261,6 +264,7 @@ object MlmPoolClient {
         summary: String,
         body: String,
     ): Boolean = withContext(Dispatchers.IO) {
+        if (endpoint(context).isBlank()) return@withContext false
         val who = identity(context) ?: return@withContext false
         try {
             val payload = JSONObject().apply {
@@ -301,6 +305,7 @@ object MlmPoolClient {
         summary: String,
         body: String,
     ): Boolean = withContext(Dispatchers.IO) {
+        if (endpoint(context).isBlank()) return@withContext false
         val who = identity(context) ?: return@withContext false
         try {
             val payload = JSONObject().apply {
@@ -395,6 +400,7 @@ object MlmPoolClient {
      *    daily row writes are shared by every user of the app.
      */
     fun offer(context: Context, uri: String, ok: Boolean, ms: Int, country: String? = null) {
+        if (endpoint(context).isBlank()) return
         if (uri.isBlank() || uri.length > 2000) return
         if (!ok && uri !in handedOut) return
         val app = context.applicationContext
@@ -518,6 +524,7 @@ object MlmPoolClient {
      * the service directly whether the tunnel is still up makes navigation irrelevant.
      */
     fun confirmIfStillUp(context: Context, nodeId: String, uri: String, country: String?) {
+        if (endpoint(context).isBlank()) return
         val app = context.applicationContext
         outbox.launch {
             kotlinx.coroutines.delay(60_000)

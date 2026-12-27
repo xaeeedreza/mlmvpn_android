@@ -30,13 +30,12 @@ object CrashClient {
     private const val TAG = "CrashClient"
 
     /** Also in worker-src/crash/worker.js. Shipped in every APK: it keeps out URL scanners, no more. */
-    const val APP_KEY = "redacted-crash-key"
+    const val APP_KEY = ""
 
     /**
-     * The crash collector, on a Cloudflare account the pool does not use.
-     * scripts/deploy-crash-worker.mjs deploys it and rewrites this line when the address differs.
+     * Upstream crash collector disabled in this standalone customized build.
      */
-    const val ENDPOINT = "https://crash.redacted.invalid"
+    const val ENDPOINT = ""
 
     private val dohDns = object : okhttp3.Dns {
         override fun lookup(hostname: String): List<java.net.InetAddress> {
@@ -62,6 +61,7 @@ object CrashClient {
      * it was filed somewhere a person reads.
      */
     suspend fun send(context: Context, summary: String, body: String, kind: CrashKind): Boolean = withContext(Dispatchers.IO) {
+        if (ENDPOINT.isBlank()) return@withContext false
         if (sendToCollector(context, summary, body, kind)) return@withContext true
         // The pool's copy: D1 and, through the same GitHub token, the same issue.
         com.mlmvpn.scanner.quick.MlmPoolClient.reportCrash(context, summary, body)

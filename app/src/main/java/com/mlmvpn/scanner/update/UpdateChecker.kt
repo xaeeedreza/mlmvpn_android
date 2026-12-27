@@ -52,8 +52,8 @@ import com.mlmvpn.scanner.utils.S
  */
 object UpdateChecker {
     private const val TAG = "UpdateChecker"
-    private const val REPO = "mlmvpn/mlmvpn_android"
-    private const val API_URL = "https://api.github.com/repos/$REPO/releases/latest"
+    private val REPO: String get() = com.mlmvpn.scanner.BuildConfig.UPDATE_REPO
+    private val API_URL: String get() = "https://api.github.com/repos/$REPO/releases/latest"
 
     private const val PREFS = "app_settings"
     private const val KEY_AUTO_WIFI = "update_auto_download_wifi"

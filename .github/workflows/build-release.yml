@@ -1,0 +1,357 @@
+name: Build & Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag (e.g. v1.2.45)"
+        required: true
+        default: "v1.2.45"
+        type: string
+      release_title:
+        description: "Release title (optional)"
+        required: false
+        default: ""
+        type: string
+      publish_release:
+        description: "Create/update GitHub Release with signed APKs"
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Free disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /usr/share/swift /opt/hostedtoolcache/CodeQL
+          df -h
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: false
+          fetch-depth: 1
+
+      - name: Read customize.properties
+        id: cfg
+        run: |
+          set -euo pipefail
+          getp() {
+            grep -E "^$1=" customize.properties | head -n1 | cut -d'=' -f2- | tr -d '\r'
+          }
+          echo "app_id=$(getp APP_APPLICATION_ID)" >> "$GITHUB_OUTPUT"
+          echo "version_name=$(getp APP_VERSION_NAME)" >> "$GITHUB_OUTPUT"
+          echo "update_repo=$(getp APP_UPDATE_REPO)" >> "$GITHUB_OUTPUT"
+          echo "apk_prefix=$(getp APP_APK_PREFIX)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: third_party/urnetwork-core/go.mod
+
+      - name: Set up Rust toolchain for Android
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@cargo-ndk
+
+      - name: Install protobuf-compiler
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq protobuf-compiler
+
+      - name: Install Android SDK 36, Build-Tools 35.0.0, NDK r27
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018"
+
+      - name: Set up Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+
+      - name: Hydrate upstream 22b97b2 open-source binaries (.aar, .so, geoip/geosite)
+        run: |
+          set -euo pipefail
+          git lfs install --skip-smudge
+          rm -rf /tmp/upstream-bins
+          git clone --no-checkout --filter=blob:none https://github.com/mlmvpn/mlmvpn_android.git /tmp/upstream-bins
+          git -C /tmp/upstream-bins sparse-checkout init --cone
+          git -C /tmp/upstream-bins sparse-checkout set app/libs app/src/main/jniLibs app/src/main/assets
+          git -C /tmp/upstream-bins checkout 22b97b2
+          git -C /tmp/upstream-bins lfs pull --include="app/src/main/jniLibs/**,app/src/main/assets/geoip.dat,app/src/main/assets/geosite.dat"
+          mkdir -p app/libs app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a app/src/main/assets
+          cp -f /tmp/upstream-bins/app/libs/libv2ray.aar app/libs/
+          cp -f /tmp/upstream-bins/app/libs/psiphontunnel-2.0.39-ns.aar app/libs/
+          cp -f /tmp/upstream-bins/app/src/main/jniLibs/arm64-v8a/*.so app/src/main/jniLibs/arm64-v8a/
+          cp -f /tmp/upstream-bins/app/src/main/jniLibs/armeabi-v7a/*.so app/src/main/jniLibs/armeabi-v7a/
+          cp -f /tmp/upstream-bins/app/src/main/assets/geoip.dat app/src/main/assets/
+          cp -f /tmp/upstream-bins/app/src/main/assets/geosite.dat app/src/main/assets/
+          rm -rf /tmp/upstream-bins
+
+      - name: Fetch Windscribe wsnet.aar and libwsproxy.so (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
+          curl -fsSL -L -o app/libs/wsnet.aar \
+            "https://raw.githubusercontent.com/Windscribe/Android-App/2c585dd5979ba93655853d56d849ed8ad2c964cb/base/src/main/libs/wsnet.aar"
+          echo "5b0145d526aa10f6b7ec094639bfc8dc2f187d76d1b70915cf4da4802b822f11  app/libs/wsnet.aar" | sha256sum -c -
+
+          curl -fsSL -L -o /tmp/ws.apk \
+            "https://github.com/Windscribe/Android-App/releases/download/v4.3/mobile.apk"
+          echo "2f763a5f9af3cbdcd551a72bf34d373ce7f71a99a796856b863f95ad39ed76cc  /tmp/ws.apk" | sha256sum -c -
+
+          unzip -p /tmp/ws.apk lib/arm64-v8a/libwg-go.so > app/src/main/jniLibs/arm64-v8a/libwsproxy.so
+          unzip -p /tmp/ws.apk lib/armeabi-v7a/libwg-go.so > app/src/main/jniLibs/armeabi-v7a/libwsproxy.so
+          echo "2f483432104d15cde09069e93785ca0d786bd2edf651ca083c867264aa750934  app/src/main/jniLibs/arm64-v8a/libwsproxy.so" | sha256sum -c -
+          echo "b01edfbac43ae568b7c3bc806bc01d1f55e5ad0ab6bf4fe804645b2207686b6f  app/src/main/jniLibs/armeabi-v7a/libwsproxy.so" | sha256sum -c -
+          rm -f /tmp/ws.apk
+
+      - name: Fetch Telegram libtmessages.49.so
+        run: |
+          set -euo pipefail
+          mkdir -p chat/TMessagesProj/src/main/jniLibs/arm64-v8a chat/TMessagesProj/src/main/jniLibs/armeabi-v7a
+          curl -fsSL -L -A "Mozilla/5.0" -o /tmp/telegram.apk "https://telegram.org/dl/android/apk"
+          unzip -p /tmp/telegram.apk lib/arm64-v8a/libtmessages.49.so > chat/TMessagesProj/src/main/jniLibs/arm64-v8a/libtmessages.49.so
+          unzip -p /tmp/telegram.apk lib/armeabi-v7a/libtmessages.49.so > chat/TMessagesProj/src/main/jniLibs/armeabi-v7a/libtmessages.49.so
+          rm -f /tmp/telegram.apk
+
+      - name: Build liburnetwork.so (Go 1.26, arm64-v8a)
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/ur-build
+          mkdir -p /tmp/ur-build app/src/main/jniLibs/arm64-v8a
+          cp -r third_party/urnetwork-core /tmp/ur-build/urnetwork-core
+
+          clone_pin() {
+            local name="$1" url="$2" sha="$3"
+            git init "/tmp/ur-build/$name"
+            git -C "/tmp/ur-build/$name" remote add origin "$url"
+            git -C "/tmp/ur-build/$name" fetch --depth=1 origin "$sha"
+            git -C "/tmp/ur-build/$name" checkout --detach FETCH_HEAD
+          }
+          clone_pin sdk          "https://github.com/urnetwork/sdk.git"          "a9197cdc58535131442ee683b1dc32096f0245aa"
+          clone_pin connect      "https://github.com/urnetwork/connect.git"      "3514941067d8939b6d661ff9875aa773e97b259b"
+          clone_pin glog         "https://github.com/urnetwork/glog.git"         "fe810311aa908259ff133ce502bbf0618dd46a0c"
+          clone_pin goidenticons "https://github.com/urnetwork/goidenticons.git" "e94d63579c6b9031d8e110d75cb1f0a9d15ea30a"
+          clone_pin gvisor       "https://github.com/urnetwork/gvisor.git"       "c0783dba2eeff7b79692a7f122ffee5f8bd837c1"
+
+          cd /tmp/ur-build/urnetwork-core
+          CGO_ENABLED=0 GOOS=android GOARCH=arm64 GOFLAGS=-mod=mod \
+            go build -trimpath -ldflags "-s -w -checklinkname=0" \
+            -o "$GITHUB_WORKSPACE/app/src/main/jniLibs/arm64-v8a/liburnetwork.so" .
+          cd "$GITHUB_WORKSPACE"
+          rm -rf /tmp/ur-build
+
+      - name: Build libmlmchat.so from patched Rust source (arm64-v8a, armeabi-v7a)
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          bash mlm-chat/android/scripts/build-native.sh arm64-v8a armeabi-v7a
+          ls -lh mlm-chat/android/core/src/main/jniLibs/*/libmlmchat.so
+          rm -rf mlm-chat/core/target
+
+      - name: Binary integrity gate
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys, zipfile
+
+          so_dirs = [
+              pathlib.Path("app/src/main/jniLibs"),
+              pathlib.Path("mlm-chat/android/core/src/main/jniLibs"),
+              pathlib.Path("chat/TMessagesProj/src/main/jniLibs"),
+          ]
+          so_count = 0
+          for d in so_dirs:
+              for p in sorted(d.rglob("*.so")):
+                  hdr = p.read_bytes()[:4]
+                  if hdr != b"\x7fELF":
+                      sys.exit(f"FAIL: {p} is not an ELF binary (header={hdr!r})")
+                  so_count += 1
+          assert so_count >= 24, f"FAIL: expected >=24 .so files, got {so_count}"
+
+          for aar in sorted(pathlib.Path("app/libs").glob("*.aar")):
+              sz = aar.stat().st_size
+              assert sz > 1_000_000, f"FAIL: {aar} too small ({sz} bytes)"
+              with zipfile.ZipFile(aar) as z:
+                  bad = z.testzip()
+                  assert bad is None, f"FAIL: corrupt zip entry {bad} in {aar}"
+
+          for dat in ["app/src/main/assets/geoip.dat", "app/src/main/assets/geosite.dat"]:
+              sz = pathlib.Path(dat).stat().st_size
+              assert sz > 1_000_000, f"FAIL: {dat} too small ({sz} bytes, likely LFS pointer)"
+
+          print(f"PASS: verified {so_count} ELF .so binaries, AARs, and geoip/geosite data files.")
+          PY
+
+      - name: Prepare release signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          KEYSTORE_PW: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PW: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KS_PATH="/tmp/release.p12"
+          if [ -n "${KEYSTORE_B64:-}" ] && [ -n "${KEYSTORE_PW:-}" ] && [ -n "${KEY_ALIAS:-}" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$KS_PATH"
+            echo "RELEASE_STORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_TYPE=PKCS12" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_PASSWORD=$KEYSTORE_PW" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_ALIAS=$KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_PASSWORD=${KEY_PW:-$KEYSTORE_PW}" >> "$GITHUB_ENV"
+            echo "Using configured GitHub Actions signing keystore."
+          else
+            FALLBACK_PW="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+            keytool -genkeypair -v -storetype PKCS12 -keystore "$KS_PATH" \
+              -alias mlmvpn-release -keyalg RSA -keysize 2048 -validity 9125 \
+              -storepass "$FALLBACK_PW" -keypass "$FALLBACK_PW" \
+              -dname "CN=${{ github.repository_owner }}, O=MLMVPN Custom"
+            echo "::add-mask::$FALLBACK_PW"
+            echo "RELEASE_STORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_TYPE=PKCS12" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_PASSWORD=$FALLBACK_PW" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_ALIAS=mlmvpn-release" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_PASSWORD=$FALLBACK_PW" >> "$GITHUB_ENV"
+            echo "Generated ephemeral PKCS12 keystore (configure RELEASE_KEYSTORE_* secrets for persistent upgrades)."
+          fi
+
+      - name: Build signed release APKs
+        run: |
+          set -euo pipefail
+          gradle :app:assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APKs, native libs, and zero upstream server/telemetry strings
+        run: |
+          set -euo pipefail
+          OUT="app/build/outputs/apk/release"
+          ls -lh "$OUT"/*.apk
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          for apk in "$OUT"/*-arm64-v8a-release.apk "$OUT"/*-armeabi-v7a-release.apk "$OUT"/*-universal-release.apk; do
+            "$APKSIGNER" verify --verbose "$apk"
+          done
+
+          python3 - <<'PY'
+          import pathlib, sys, zipfile
+
+          out = pathlib.Path("app/build/outputs/apk/release")
+          uni = list(out.glob("*-universal-release.apk"))
+          assert len(uni) == 1, f"Expected 1 universal APK, found {uni}"
+          with zipfile.ZipFile(uni[0]) as z:
+              names = set(z.namelist())
+              required_libs = [
+                  "libgojni.so", "libpgjni.so", "libwsnet.so", "libwsproxy.so",
+                  "libaether.so", "libgeph.so", "libtor.so", "libobfs4proxy.so",
+                  "libtun2proxy.so", "libtun2socks.so", "libtunnelcore.so", "libtunneljni.so",
+                  "libmhrv_rs.so", "librstaspoof.so", "liburnetwork.so",
+                  "libmlmchat.so", "libtmessages.49.so",
+              ]
+              for lib in required_libs:
+                  if not any(n.endswith("/" + lib) for n in names):
+                      sys.exit(f"FAIL: missing native library {lib} in {uni[0].name}")
+              for asset in ["assets/geoip.dat", "assets/geosite.dat", "assets/emoji.pack"]:
+                  if asset not in names:
+                      sys.exit(f"FAIL: missing asset {asset} in {uni[0].name}")
+
+              forbidden = [
+                  b"ehsan2noven", b"ehsan44noven", b"194.50.233.133",
+                  b"crash.redacted.invalid", b"pool.redacted.invalid",
+                  b"crowd.redacted.invalid", b"203.0.113.10", b"203.0.113.20",
+              ]
+              hits = []
+              for dex in sorted(n for n in names if n.endswith(".dex")):
+                  data = z.read(dex)
+                  for pat in forbidden:
+                      if pat in data:
+                          hits.append((dex, pat.decode()))
+              if hits:
+                  sys.exit(f"FAIL: forbidden upstream strings found in DEX: {hits}")
+
+          print("PASS: all 17 native libs + assets present; zero forbidden upstream server/telemetry strings in DEX.")
+          PY
+
+          (cd "$OUT" && sha256sum *.apk > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: mlmvpn-custom-release-apks
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/release/SHA256SUMS.txt
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' || inputs.publish_release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+          TITLE_INPUT: ${{ inputs.release_title }}
+          VERSION_NAME: ${{ steps.cfg.outputs.version_name }}
+          APP_ID: ${{ steps.cfg.outputs.app_id }}
+        run: |
+          set -euo pipefail
+          TITLE="${TITLE_INPUT:-MLMVPN Custom v${VERSION_NAME} (Standalone / Server-Free)}"
+          cat > /tmp/release_notes.md <<EOF
+          ## MLMVPN Custom \`v${VERSION_NAME}\` — نسخهٔ مستقل بدون سرور و بدون لایسنس
+
+          **Original developer / توسعه‌دهندهٔ اصلی:** [mlmvpn](https://github.com/mlmvpn) (\`mlmvpn/mlmvpn_android\`, GNU GPLv3 + §7(b) attribution).
+
+          ### تغییرات این بیلد
+          - ساخته‌شده از سورس کاملاً متن‌باز \`c56b89f\` (\`v1.2.45\`) بدون هیچ‌گونه قفل لایسنس، دورهٔ آزمایشی یا بستهٔ رمزگذاری‌شده.
+          - قطع کامل ارتباط با سرورهای اصلی سازنده: گزارش کرش (\`CrashClient\` / \`CrashUploadJob\`)، استخر خصوصی (\`MlmPoolClient\`)، آمار گیم‌بوستر (\`CrowdClient\`)، سرور DNS/تست امارات (\`UaeDnsResolver\` / \`UaeTrialEngine\`)، رلهٔ پین‌شدهٔ قبلی (\`203.0.113.10\`) و لینک حمایت شخصی.
+          - شناسهٔ بستهٔ مستقل (\`${APP_ID}\`) برای نصب هم‌زمان بدون تداخل.
+          - تمام هسته‌های اصلی (Xray، Psiphon، Aether، Geph، Tor، AmneziaWG، Windscribe، URnetwork، Gereh/Telegram) کاملاً فعال و راستی‌آزمایی‌شده با \`apksigner\`.
+          - شخصی‌سازی ساده از طریق \`customize.properties\` و بازساخت خودکار با GitHub Actions.
+
+          ### کدام فایل را دانلود کنم؟
+          - **\`arm64-v8a\`**: بیشتر گوشی‌های جدید (۶۴ بیتی).
+          - **\`armeabi-v7a\`**: گوشی‌های قدیمی‌تر (۳۲ بیتی).
+          - **\`universal\`**: قابل نصب روی همهٔ گوشی‌ها (حجم بیشتر).
+          - **\`SHA256SUMS.txt\`**: چک‌سام‌های SHA-256 برای راستی‌آزمایی فایل‌ها.
+          EOF
+
+          OUT="app/build/outputs/apk/release"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$OUT"/*.apk "$OUT"/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file /tmp/release_notes.md --latest
+          else
+            gh release create "$TAG" "$OUT"/*.apk "$OUT"/SHA256SUMS.txt \
+              --title "$TITLE" --notes-file /tmp/release_notes.md --latest
+          fi
+
+      - name: Cleanup signing keystore
+        if: always()
+        run: rm -f /tmp/release.p12 /tmp/release_notes.md

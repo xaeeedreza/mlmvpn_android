@@ -8,6 +8,17 @@ plugins {
     id 'org.telegram.build-app-plugin'
 }
 
+def customProps = new Properties()
+def customPropsFile = rootProject.file('customize.properties')
+if (customPropsFile.exists()) {
+    customPropsFile.withInputStream { customProps.load(it) }
+}
+def customAppId = customProps.getProperty('APP_APPLICATION_ID', 'io.github.xaeeedreza.mlmvpn')
+def customVersionName = customProps.getProperty('APP_VERSION_NAME', '1.2.45')
+def customVersionCode = customProps.getProperty('APP_VERSION_CODE', '81').toInteger()
+def customUpdateRepo = customProps.getProperty('APP_UPDATE_REPO', 'xaeeedreza/mlmvpn_android')
+def customApkPrefix = customProps.getProperty('APP_APK_PREFIX', 'mlmvpn-custom')
+
 android {
     namespace 'com.mlmvpn.scanner'
     // 36 for the Telegram fork's libraries (androidx.core 1.16+). targetSdk stays 34: it, not
@@ -16,11 +27,12 @@ android {
     buildToolsVersion "35.0.0"
 
     defaultConfig {
-        applicationId "com.mlmvpn.scanner"
+        applicationId customAppId
         minSdk 24
         targetSdk 34
-        versionCode 81
-        versionName "1.2.45"
+        versionCode customVersionCode
+        versionName customVersionName
+        buildConfigField "String", "UPDATE_REPO", "\"${customUpdateRepo}\""
         // When this APK was built, in minutes since 2026-01-01: the crash collector counts a build
         // as newer by it, so a new APK with the same versionCode still reopens a closed issue it
         // hits (crash/CrashClient.appVersion).
@@ -93,6 +105,19 @@ android {
         }
     }
 
+    signingConfigs {
+        release {
+            def ksPath = System.getenv('RELEASE_STORE_FILE')
+            if (ksPath != null && !ksPath.isEmpty() && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storeType System.getenv('RELEASE_STORE_TYPE') ?: 'PKCS12'
+                storePassword System.getenv('RELEASE_STORE_PASSWORD')
+                keyAlias System.getenv('RELEASE_KEY_ALIAS')
+                keyPassword System.getenv('RELEASE_KEY_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         release {
             // R8: shrink unused library code (keeps all app code + native core).
@@ -101,9 +126,14 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             // MLM CHAT tests: -PmlmTestSign signs a release (R8 and all) with the debug key, so it
             // installs over the test phones' debug builds and keeps their Gereh identities.
-            // Real releases are signed in Android Studio as before.
+            // Real releases are signed with RELEASE_STORE_FILE (set by GitHub Actions).
             if (project.hasProperty('mlmTestSign')) {
                 signingConfig signingConfigs.debug
+            } else {
+                def ksPath = System.getenv('RELEASE_STORE_FILE')
+                if (ksPath != null && !ksPath.isEmpty() && file(ksPath).exists()) {
+                    signingConfig signingConfigs.release
+                }
             }
         }
     }
@@ -149,7 +179,7 @@ android.applicationVariants.all { variant ->
         if (offset != null) {
             output.versionCodeOverride = base + offset
         }
-        output.outputFileName = "mlmvpn-${variant.versionName}-${abi ?: 'universal'}-${variant.buildType.name}.apk"
+        output.outputFileName = "${customApkPrefix}-${variant.versionName}-${abi ?: 'universal'}-${variant.buildType.name}.apk"
     }
 }
 

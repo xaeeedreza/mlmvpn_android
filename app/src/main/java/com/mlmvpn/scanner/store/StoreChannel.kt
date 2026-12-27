@@ -24,9 +24,9 @@ import java.io.File
  */
 object StoreChannel {
 
-    private val URLS = listOf(
-        "https://github.com/mlmvpn/mlmvpn_android/releases/download/store-channel/store-channel.json",
-        "https://raw.githubusercontent.com/mlmvpn/mlmvpn_android/store-channel/store-channel.json",
+    private val URLS: List<String> get() = listOf(
+        "https://github.com/${com.mlmvpn.scanner.BuildConfig.UPDATE_REPO}/releases/download/store-channel/store-channel.json",
+        "https://raw.githubusercontent.com/${com.mlmvpn.scanner.BuildConfig.UPDATE_REPO}/store-channel/store-channel.json",
     )
 
     /** Raw Ed25519 public keys, by key id — the same list as the Windows app's trust.js. */

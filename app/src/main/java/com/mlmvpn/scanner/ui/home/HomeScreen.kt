@@ -542,33 +542,7 @@ private fun HomeStatusStrip(
                 tint = if (isRunning) green else muted.copy(alpha = 0.55f),
                 modifier = Modifier.size(16.dp),
             )
-            // Supporting the app, beside the shield: one tap, the donation page in the browser.
-            if (!editMode) {
-                val context = LocalContext.current
-                Spacer(Modifier.width(8.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
-                        .pointerInput(Unit) { detectTapGestures { com.mlmvpn.scanner.utils.Donate.open(context) } }
-                        .padding(horizontal = 9.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Default.Favorite,
-                        contentDescription = null,
-                        tint = Color(0xFFFF2D55),
-                        modifier = Modifier.size(12.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        com.mlmvpn.scanner.store.tr("حمایت", "Support"),
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
+            // Upstream personal donation shortcut removed in this standalone customized build.
         }
 
         if (editMode) {

@@ -55,7 +55,7 @@ object UaeTrialEngine {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    private const val API_BASE = "http://203.0.113.20:3000"
+    private const val API_BASE = ""
 
     // AmneziaWG obfuscation params. The server sends its own values so the client always
     // matches the server interface (change awg0.conf and clients follow automatically).
@@ -115,6 +115,12 @@ object UaeTrialEngine {
     }
 
     suspend fun requestTrial(context: Context, nickname: String): Result<TrialConfig> = withContext(Dispatchers.IO) {
+        if (API_BASE.isBlank()) {
+            val msg = S(R.string.could_not_reach_the_server_check_your)
+            _error.value = msg
+            _state.value = TrialState.ERROR
+            return@withContext Result.failure(IllegalStateException("Upstream trial server disabled"))
+        }
         _state.value = TrialState.LOADING
         _error.value = null
 
@@ -269,6 +275,7 @@ object UaeTrialEngine {
     }
 
     suspend fun checkStatus(context: Context): Boolean = withContext(Dispatchers.IO) {
+        if (API_BASE.isBlank()) return@withContext false
         // Make sure a previously-obtained trial config is loaded even before the network answers,
         // so the Game tab can start WireGuard without first visiting the WireGuard tab.
         restoreConfigIfNeeded(context)
@@ -335,6 +342,7 @@ object UaeTrialEngine {
 
     // This is called periodically ONLY when the VPN is active and specifically running the trial config
     suspend fun sendTick(context: Context, deltaSeconds: Int = 30) = withContext(Dispatchers.IO) {
+        if (API_BASE.isBlank()) return@withContext
         try {
             val deviceId = getDeviceId(context)
             val body = JSONObject().apply {

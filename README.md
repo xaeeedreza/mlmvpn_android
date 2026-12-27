@@ -1,3 +1,24 @@
+# MLM VPN — Android (Standalone Customized Build)
+
+> **GPLv3 Modification Notice (2026-12-28) · اطلاعیهٔ تغییرات**
+>
+> **Original developer / توسعه‌دهندهٔ اصلی:** [**mlmvpn**](https://github.com/mlmvpn) (`mlmvpn/mlmvpn_android`, GNU GPLv3 + §7(b) attribution).
+>
+> **English:** This fork (`xaeeedreza/mlmvpn_android`) is built from the clean open-source GPLv3 commit `c56b89f` (`v1.2.45`). Changes made in this fork:
+> - Disconnected all upstream MLMVPN servers, telemetry, crash collector (`CrashClient` / `CrashUploadJob`), Quick Connect private pool (`MlmPoolClient`), Game Booster crowd telemetry (`CrowdClient`), UAE DNS/trial API (`UaeDnsResolver` / `UaeTrialEngine`), pinned upstream Nostr relay (`203.0.113.10`), and upstream personal support links.
+> - Zero license / trial / server-gated pack restrictions.
+> - Pointed in-app updater and Store app entry to `customize.properties` (`APP_UPDATE_REPO`).
+> - Added single-file customization via [`customize.properties`](customize.properties) and automated GitHub Actions build & signed APK release workflow ([`.github/workflows/build-release.yml`](.github/workflows/build-release.yml)).
+> - Kept the repository lightweight by hydrating/building open-source native cores strictly inside GitHub Actions CI.
+>
+> **فارسی:** این فورک مستقل از کامیت کاملاً متن‌باز `c56b89f` (نسخهٔ `1.2.45` تحت مجوز GNU GPLv3) ساخته شده است. تغییرات اعمال‌شده:
+> - قطع کامل اتصال به تمام سرورها، گزارش خطا (`CrashClient` / `CrashUploadJob`)، استخر خصوصی (`MlmPoolClient`)، آمار گیم‌بوستر (`CrowdClient`)، سرور تست/DNS امارات (`UaeTrialEngine` / `UaeDnsResolver`)، رلهٔ پین‌شدهٔ قبلی و لینک حمایت شخصی سازندهٔ اصلی.
+> - بدون هیچ‌گونه لایسنس، دورهٔ آزمایشی یا قفل سرور.
+> - شخصی‌سازی آسان و متمرکز از طریق فایل [`customize.properties`](customize.properties) و ساخت/انتشار خودکار APK امضاشده با GitHub Actions ([`.github/workflows/build-release.yml`](.github/workflows/build-release.yml)).
+> - سبک‌سازی کامل مخزن (تمام کتابخانه‌های native/AAR/dat فقط داخل GitHub Actions دریافت یا کامپایل می‌شوند).
+
+---
+
 # MLM VPN — Android
 
 <p align="center">

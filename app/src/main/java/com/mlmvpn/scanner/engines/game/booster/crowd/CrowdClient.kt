@@ -39,7 +39,7 @@ import javax.crypto.spec.SecretKeySpec
 object CrowdClient {
 
     private const val TAG = "GameCrowd"
-    const val ENDPOINT = "https://crowd.redacted.invalid"
+    const val ENDPOINT = ""
 
     /** Signs reports. Shipped in the app, so it raises the bar and no more; the service caps writes. */
     private const val APP_KEY = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -85,8 +85,8 @@ object CrowdClient {
 
     // ── the player's choice ──────────────────────────────────────────────────────────────────
 
-    /** «کمک به بهتر شدن بوستر»: on unless the player turned it off. Reading is not affected. */
-    fun sharing(ctx: Context): Boolean = prefs(ctx).getBoolean("share", true)
+    /** «کمک به بهتر شدن بوستر»: off by default in this standalone build. */
+    fun sharing(ctx: Context): Boolean = prefs(ctx).getBoolean("share", false)
 
     fun setSharing(ctx: Context, on: Boolean) {
         prefs(ctx).edit().putBoolean("share", on).apply()
@@ -123,6 +123,7 @@ object CrowdClient {
 
     /** Refresh the snapshot in the background when it is old, or when this network's operator is unknown. */
     fun refreshSoon(ctx: Context, networkKey: String) {
+        if (ENDPOINT.isBlank()) return
         val app = ctx.applicationContext
         val p = prefs(app)
         val last = p.getLong("fetched_at", 0L)
@@ -134,6 +135,7 @@ object CrowdClient {
     }
 
     private suspend fun refresh(ctx: Context, networkKey: String) = lock.withLock {
+        if (ENDPOINT.isBlank()) return@withLock
         try {
             val body = http.newCall(Request.Builder().url("$ENDPOINT/s").get().build()).execute().use { res ->
                 if (!res.isSuccessful) return@withLock
@@ -172,7 +174,7 @@ object CrowdClient {
         sharing(ctx) && rng.nextDouble() < advice.reportRate()
 
     fun queue(ctx: Context, row: JSONObject) {
-        if (!sharing(ctx)) return
+        if (ENDPOINT.isBlank() || !sharing(ctx)) return
         val app = ctx.applicationContext
         scope.launch {
             lock.withLock {
@@ -187,7 +189,7 @@ object CrowdClient {
 
     /** Send the queue, at most once per [FLUSH_MS]; rows the service refused as invalid are dropped. */
     suspend fun flushIfDue(ctx: Context, force: Boolean = false) = withContext(Dispatchers.IO) {
-        if (!sharing(ctx)) return@withContext
+        if (ENDPOINT.isBlank() || !sharing(ctx)) return@withContext
         val p = prefs(ctx)
         if (!force && System.currentTimeMillis() - p.getLong("flushed_at", 0L) < FLUSH_MS) return@withContext
         lock.withLock {
