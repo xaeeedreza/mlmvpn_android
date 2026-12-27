@@ -220,9 +220,15 @@ object IranProfilesBuilder {
     fun merge(existingList: String, upstreamFiles: List<String>): String {
         val existing = JSONArray(existingList)
         val have = HashSet<String>()
+        val haveIds = HashSet<String>()
         for (i in 0 until existing.length()) {
             val o = existing.optJSONObject(i) ?: continue
-            runCatching { JSONObject(o.optString("config")).optString("remarks") }.getOrNull()?.let { if (it.isNotBlank()) have += it }
+            val id = o.optString("id")
+            if (id.isNotBlank()) haveIds += id
+            val dns = o.optString("dns")
+            runCatching { JSONObject(o.optString("config")).optString("remarks") }.getOrNull()?.let {
+                if (it.isNotBlank()) have += "$it|$dns"
+            }
         }
         val added = ArrayList<Profile>()
         for (text in upstreamFiles) {
@@ -230,13 +236,37 @@ object IranProfilesBuilder {
             val remarks = JSONObject(cfg).optString("remarks")
             val m = Regex("""Serverless-v(\d+)-?(.*)""").find(remarks)
                 ?: throw BuildError("no Serverless-vNN remarks in an upstream file")
-            if (remarks in have) continue
+            val ver = m.groupValues[1]
             val tag = m.groupValues[2].ifBlank { "${added.size + 1}" }
-            val label = "v${m.groupValues[1]} $tag"
-            assertServerless(JSONObject(cfg), label)
-            added += Profile("iran-v${m.groupValues[1]}-${tag.replace(Regex("[^A-Za-z0-9_-]"), "")}",
-                "$label — اصل پروژه", "stock", "", "همان‌طور که سازنده منتشر کرده.", cfg)
-            have += remarks
+            val safeTag = tag.replace(Regex("[^A-Za-z0-9_-]"), "")
+            val label = "v$ver $tag"
+            val stockId = "iran-v$ver-$safeTag"
+            val stockKey = "$remarks|"
+            if (stockKey !in have && stockId !in haveIds) {
+                assertServerless(JSONObject(cfg), label)
+                added += Profile(stockId, "$label — اصل پروژه", "stock", "", "همان‌طور که سازنده منتشر کرده.", cfg)
+                have += stockKey
+                haveIds += stockId
+            }
+            for (r in RESOLVERS) {
+                val resolved = runCatching { withReachableResolver(cfg, r.doh) }.getOrNull() ?: continue
+                val rObj = JSONObject(resolved)
+                val rRemarks = rObj.optString("remarks")
+                val rId = "iran-v$ver-$safeTag-${r.key}"
+                val rKey = "$rRemarks|${r.doh}"
+                if (rKey in have || rId in haveIds) continue
+                assertServerless(rObj, "$label — DNS ${r.label}")
+                added += Profile(
+                    rId,
+                    "$label — DNS ${r.label}",
+                    "resolver",
+                    r.doh,
+                    "همان کانفیگ، فقط نام‌ها را از ${r.label} می‌پرسد.",
+                    resolved,
+                )
+                have += rKey
+                haveIds += rId
+            }
         }
         if (added.isEmpty()) throw BuildError("nothing new: the list already has these configs")
         val out = JSONArray()

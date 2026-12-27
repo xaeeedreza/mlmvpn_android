@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "GitHub Release tag (e.g. v1.2.45)"
+        description: "GitHub Release tag (e.g. v1.2.45.1)"
         required: true
-        default: "v1.2.45"
+        default: "v1.2.45.1"
         type: string
       release_title:
         description: "Release title (optional)"
@@ -80,8 +80,18 @@ jobs:
         with:
           targets: aarch64-linux-android,armv7-linux-androideabi
 
-      - name: Install cargo-ndk
-        uses: taiki-e/install-action@cargo-ndk
+      - name: Install cargo-ndk (bbqsrc/cargo-ndk v4.1.2)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/cndk
+          curl -fsSL -L -o /tmp/cargo-ndk.tgz \
+            "https://github.com/bbqsrc/cargo-ndk/releases/download/v4.1.2/cargo-ndk-x86_64-unknown-linux-gnu-v4.1.2.tgz"
+          tar -xzf /tmp/cargo-ndk.tgz -C /tmp/cndk
+          BIN="$(find /tmp/cndk -name cargo-ndk -type f | head -n1)"
+          test -n "$BIN"
+          sudo install -m 0755 "$BIN" /usr/local/bin/cargo-ndk
+          rm -rf /tmp/cndk /tmp/cargo-ndk.tgz
+          cargo-ndk --version
 
       - name: Install protobuf-compiler
         run: |
@@ -120,6 +130,253 @@ jobs:
           cp -f /tmp/upstream-bins/app/src/main/assets/geoip.dat app/src/main/assets/
           cp -f /tmp/upstream-bins/app/src/main/assets/geosite.dat app/src/main/assets/
           rm -rf /tmp/upstream-bins
+
+      - name: Upgrade Xray core (2dust/AndroidLibXrayLite v26.12.22)
+        run: |
+          set -euo pipefail
+          curl -fsSL -L -o app/libs/libv2ray.aar \
+            "https://github.com/2dust/AndroidLibXrayLite/releases/download/v26.12.22/libv2ray.aar"
+          python3 - <<'PY'
+          import pathlib, zipfile
+          p = pathlib.Path("app/libs/libv2ray.aar")
+          sz = p.stat().st_size
+          assert sz > 10_000_000, f"FAIL: libv2ray.aar too small ({sz} bytes)"
+          with zipfile.ZipFile(p) as z:
+              bad = z.testzip()
+              assert bad is None, f"FAIL: corrupt entry {bad} in libv2ray.aar"
+          print(f"PASS: AndroidLibXrayLite v26.12.22 libv2ray.aar ({sz} bytes)")
+          PY
+
+      - name: Upgrade Aether core (CluvexStudio/Aether v2.5.0, SHA-256 verified)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/aether-dl app/src/main/jniLibs/arm64-v8a app/src/main/jniLibs/armeabi-v7a
+          cd /tmp/aether-dl
+          BASE="https://github.com/CluvexStudio/Aether/releases/download/v2.5.0"
+          for pair in "aether-android-arm64.tar.gz:arm64-v8a" "aether-android-armv7.tar.gz:armeabi-v7a"; do
+            ARCHIVE="${pair%%:*}"
+            ABI="${pair##*:}"
+            curl -fsSL -L -o "$ARCHIVE" "$BASE/$ARCHIVE"
+            curl -fsSL -L -o "$ARCHIVE.sha256" "$BASE/$ARCHIVE.sha256"
+            sha256sum -c "$ARCHIVE.sha256"
+            rm -rf "/tmp/aether-ext-$ABI"
+            mkdir -p "/tmp/aether-ext-$ABI"
+            tar -xzf "$ARCHIVE" -C "/tmp/aether-ext-$ABI"
+            BIN="$(find "/tmp/aether-ext-$ABI" -type f \( -name "libaether.so" -o -name "aether" \) | head -n1)"
+            if [ -z "$BIN" ]; then
+              BIN="$(find "/tmp/aether-ext-$ABI" -type f | head -n1)"
+            fi
+            test -n "$BIN"
+            cp -f "$BIN" "$GITHUB_WORKSPACE/app/src/main/jniLibs/$ABI/libaether.so"
+            chmod 0755 "$GITHUB_WORKSPACE/app/src/main/jniLibs/$ABI/libaether.so"
+            echo "Installed Aether v2.5.0 $ABI from $(basename "$BIN")"
+          done
+          cd "$GITHUB_WORKSPACE"
+          rm -rf /tmp/aether-dl /tmp/aether-ext-arm64-v8a /tmp/aether-ext-armeabi-v7a
+
+      - name: Refresh Geph binary (latest signed, fallback to 22b97b2)
+        run: |
+          set -euo pipefail
+          node scripts/install-geph-binary.js || echo "WARN: Geph live refresh skipped, keeping 22b97b2 libgeph.so"
+
+      - name: Refresh routing rules (Loyalsoldier & Chocolate4U Iran)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/rules-dl app/src/main/assets/smart_iran
+          cd /tmp/rules-dl
+
+          LBASE="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download"
+          curl -fsSL -L -o geoip.dat "$LBASE/geoip.dat"
+          curl -fsSL -L -o geoip.dat.sha256sum "$LBASE/geoip.dat.sha256sum"
+          sha256sum -c geoip.dat.sha256sum
+          curl -fsSL -L -o geosite.dat "$LBASE/geosite.dat"
+          curl -fsSL -L -o geosite.dat.sha256sum "$LBASE/geosite.dat.sha256sum"
+          sha256sum -c geosite.dat.sha256sum
+          cp -f geoip.dat geosite.dat "$GITHUB_WORKSPACE/app/src/main/assets/"
+
+          CBASE="https://github.com/Chocolate4U/Iran-v2ray-rules/releases/latest/download"
+          curl -fsSL -L -o geoip-lite.dat "$CBASE/geoip-lite.dat"
+          curl -fsSL -L -o geoip-lite.dat.sha256sum "$CBASE/geoip-lite.dat.sha256sum"
+          echo "$(awk '{print $1}' geoip-lite.dat.sha256sum)  geoip-lite.dat" | sha256sum -c -
+          curl -fsSL -L -o geosite-lite.dat "$CBASE/geosite-lite.dat"
+          curl -fsSL -L -o geosite-lite.dat.sha256sum "$CBASE/geosite-lite.dat.sha256sum"
+          echo "$(awk '{print $1}' geosite-lite.dat.sha256sum)  geosite-lite.dat" | sha256sum -c -
+          cp -f geoip-lite.dat "$GITHUB_WORKSPACE/app/src/main/assets/smart_iran/iran_geoip.dat"
+          cp -f geosite-lite.dat "$GITHUB_WORKSPACE/app/src/main/assets/smart_iran/iran_geosite.dat"
+
+          cd "$GITHUB_WORKSPACE"
+          rm -rf /tmp/rules-dl
+
+      - name: Refresh Iran Serverless profiles (patterniha oob/fragA/fragB + directDNS)
+        run: |
+          python3 - <<'PY'
+          import copy, json, pathlib, re, urllib.request
+
+          SERVERLESS = {"freedom", "direct", "blackhole", "block", "dns", "loopback"}
+          RESOLVERS = [
+              ("google", "https://8.8.8.8/dns-query", "Google"),
+              ("cloudflare", "https://1.1.1.1/dns-query", "Cloudflare"),
+              ("adguard", "https://94.140.14.14/dns-query", "AdGuard"),
+          ]
+          BASE = "https://raw.githubusercontent.com/patterniha/Serverless-for-Iran/main"
+          FILES = ["Serverless-oob.jsonc", "Serverless-fragA.jsonc", "Serverless-fragB.jsonc"]
+
+          def strip_jsonc(text: str) -> str:
+              text = text.lstrip("\ufeff")
+              out = []
+              in_str = False
+              quote = ""
+              esc = False
+              i = 0
+              n = len(text)
+              while i < n:
+                  c = text[i]
+                  nxt = text[i + 1] if i + 1 < n else "\0"
+                  if in_str:
+                      out.append(c)
+                      if esc:
+                          esc = False
+                      elif c == "\\":
+                          esc = True
+                      elif c == quote:
+                          in_str = False
+                      i += 1
+                      continue
+                  if c in ('"', "'"):
+                      in_str = True
+                      quote = c
+                      out.append(c)
+                      i += 1
+                      continue
+                  if c == "/" and nxt == "/":
+                      while i < n and text[i] != "\n":
+                          i += 1
+                      out.append("\n")
+                      continue
+                  if c == "/" and nxt == "*":
+                      i += 2
+                      while i < n and not (text[i] == "*" and i + 1 < n and text[i + 1] == "/"):
+                          i += 1
+                      i += 2
+                      continue
+                  out.append(c)
+                  i += 1
+              return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+          def assert_serverless(cfg: dict, label: str) -> None:
+              outs = cfg.get("outbounds")
+              if not isinstance(outs, list) or not outs:
+                  raise RuntimeError(f"{label}: no outbounds")
+              for o in outs:
+                  proto = str(o.get("protocol", "")).lower()
+                  if proto not in SERVERLESS:
+                      raise RuntimeError(f"{label}: non-serverless outbound {proto!r}")
+                  st = o.get("settings")
+                  if isinstance(st, dict) and any(k in st for k in ("vnext", "servers", "address", "peers")):
+                      raise RuntimeError(f"{label}: outbound {proto!r} carries a server address")
+
+          def with_reachable_resolver(cfg: dict, doh: str) -> dict:
+              c = copy.deepcopy(cfg)
+              dns = c["dns"]
+              dns.pop("hosts", None)
+              servers = dns["servers"]
+              found = 0
+              for s in servers:
+                  if isinstance(s, dict) and s.get("tag") == "no-filter-dns":
+                      s["address"] = doh
+                      found += 1
+              if found != 1:
+                  raise RuntimeError(f"expected exactly one no-filter-dns server, found {found}")
+              rules = c["routing"]["rules"]
+              routed = 0
+              for r in rules:
+                  if isinstance(r, dict) and r.get("inboundTag") == ["no-filter-dns"]:
+                      r["outboundTag"] = "tcp-direct"
+                      routed += 1
+              if routed != 1:
+                  raise RuntimeError(f"expected exactly one no-filter-dns route, found {routed}")
+              for s in servers:
+                  if isinstance(s, dict) and isinstance(s.get("domains"), list):
+                      s["domains"] = [d for d in s["domains"] if d != "full:challenges.cloudflare.com"]
+              c["remarks"] = str(c.get("remarks", "")) + "-directDNS"
+              return c
+
+          profiles_path = pathlib.Path("app/src/main/assets/iran_profiles.json")
+          existing = json.loads(profiles_path.read_text(encoding="utf-8"))
+          have_keys = set()
+          have_ids = set()
+          for row in existing:
+              rid = row.get("id", "")
+              if rid:
+                  have_ids.add(rid)
+              try:
+                  rem = json.loads(row.get("config", "{}")).get("remarks", "")
+              except Exception:
+                  rem = ""
+              if rem:
+                  have_keys.add(f"{rem}|{row.get('dns', '')}")
+
+          added = []
+          for fname in FILES:
+              url = f"{BASE}/{fname}"
+              raw = urllib.request.urlopen(url, timeout=30).read().decode("utf-8")
+              cfg = json.loads(strip_jsonc(raw))
+              for req_k in ("outbounds", "inbounds", "routing", "dns"):
+                  if req_k not in cfg:
+                      raise RuntimeError(f"{fname}: missing {req_k}")
+              remarks = str(cfg.get("remarks", ""))
+              m = re.search(r"Serverless-v(\d+)-?(.*)", remarks)
+              if not m:
+                  raise RuntimeError(f"{fname}: no Serverless-vNN remarks ({remarks!r})")
+              ver = m.group(1)
+              tag = m.group(2) or str(len(added) + 1)
+              safe_tag = re.sub(r"[^A-Za-z0-9_-]", "", tag)
+              label = f"v{ver} {tag}"
+              assert_serverless(cfg, label)
+
+              stock_id = f"iran-v{ver}-{safe_tag}"
+              stock_key = f"{remarks}|"
+              if stock_key not in have_keys and stock_id not in have_ids:
+                  added.append({
+                      "id": stock_id,
+                      "name": f"{label} — اصل پروژه",
+                      "method": "stock",
+                      "dns": "",
+                      "note": "همان‌طور که سازنده منتشر کرده.",
+                      "config": json.dumps(cfg, indent=2, ensure_ascii=False),
+                  })
+                  have_keys.add(stock_key)
+                  have_ids.add(stock_id)
+
+              for rkey, doh, rlabel in RESOLVERS:
+                  try:
+                      rcfg = with_reachable_resolver(cfg, doh)
+                      assert_serverless(rcfg, f"{label} — DNS {rlabel}")
+                  except Exception as exc:
+                      print(f"WARN: skipped {label} {rlabel} directDNS: {exc}")
+                      continue
+                  r_id = f"iran-v{ver}-{safe_tag}-{rkey}"
+                  r_key = f"{rcfg['remarks']}|{doh}"
+                  if r_key in have_keys or r_id in have_ids:
+                      continue
+                  added.append({
+                      "id": r_id,
+                      "name": f"{label} — DNS {rlabel}",
+                      "method": "resolver",
+                      "dns": doh,
+                      "note": f"همان کانفیگ، فقط نام‌ها را از {rlabel} می‌پرسد.",
+                      "config": json.dumps(rcfg, indent=2, ensure_ascii=False),
+                  })
+                  have_keys.add(r_key)
+                  have_ids.add(r_id)
+
+          if not added:
+              raise RuntimeError("No new Serverless profiles added from patterniha/Serverless-for-Iran")
+
+          merged = added + existing
+          profiles_path.write_text(json.dumps(merged, ensure_ascii=False), encoding="utf-8")
+          print(f"PASS: prepended {len(added)} Serverless profiles (total {len(merged)}): {[r['id'] for r in added]}")
+          PY
 
       - name: Fetch Windscribe wsnet.aar and libwsproxy.so (SHA-256 verified)
         run: |
@@ -213,7 +470,18 @@ jobs:
               sz = pathlib.Path(dat).stat().st_size
               assert sz > 1_000_000, f"FAIL: {dat} too small ({sz} bytes, likely LFS pointer)"
 
-          print(f"PASS: verified {so_count} ELF .so binaries, AARs, and geoip/geosite data files.")
+          iran_geoip = pathlib.Path("app/src/main/assets/smart_iran/iran_geoip.dat")
+          iran_geosite = pathlib.Path("app/src/main/assets/smart_iran/iran_geosite.dat")
+          assert iran_geoip.stat().st_size >= 5_000 and b"IR" in iran_geoip.read_bytes(), "FAIL: invalid iran_geoip.dat"
+          assert iran_geosite.stat().st_size >= 200_000 and b"CATEGORY-IR" in iran_geosite.read_bytes(), "FAIL: invalid iran_geosite.dat"
+
+          import json
+          profiles = json.loads(pathlib.Path("app/src/main/assets/iran_profiles.json").read_text(encoding="utf-8"))
+          assert isinstance(profiles, list) and len(profiles) > 21, f"FAIL: expected >21 Iran profiles, got {len(profiles)}"
+          v68 = [r["id"] for r in profiles if "Serverless-v68" in json.loads(r["config"]).get("remarks", "")]
+          assert len(v68) >= 3, f"FAIL: expected Serverless-v68 entries in iran_profiles.json, found {v68}"
+
+          print(f"PASS: verified {so_count} ELF .so binaries, AARs, routing rules, and {len(profiles)} Iran profiles ({len(v68)} v68).")
           PY
 
       - name: Prepare release signing keystore
@@ -281,7 +549,14 @@ jobs:
               for lib in required_libs:
                   if not any(n.endswith("/" + lib) for n in names):
                       sys.exit(f"FAIL: missing native library {lib} in {uni[0].name}")
-              for asset in ["assets/geoip.dat", "assets/geosite.dat", "assets/emoji.pack"]:
+              for asset in [
+                  "assets/geoip.dat",
+                  "assets/geosite.dat",
+                  "assets/smart_iran/iran_geoip.dat",
+                  "assets/smart_iran/iran_geosite.dat",
+                  "assets/iran_profiles.json",
+                  "assets/emoji.pack",
+              ]:
                   if asset not in names:
                       sys.exit(f"FAIL: missing asset {asset} in {uni[0].name}")
 
@@ -332,6 +607,12 @@ jobs:
           ### تغییرات این بیلد
           - ساخته‌شده از سورس کاملاً متن‌باز \`c56b89f\` (\`v1.2.45\`) بدون هیچ‌گونه قفل لایسنس، دورهٔ آزمایشی یا بستهٔ رمزگذاری‌شده.
           - قطع کامل ارتباط با سرورهای اصلی سازنده: گزارش کرش (\`CrashClient\` / \`CrashUploadJob\`)، استخر خصوصی (\`MlmPoolClient\`)، آمار گیم‌بوستر (\`CrowdClient\`)، سرور DNS/تست امارات (\`UaeDnsResolver\` / \`UaeTrialEngine\`)، رلهٔ پین‌شدهٔ قبلی (\`203.0.113.10\`) و لینک حمایت شخصی.
+          - ارتقای هسته‌ها و داده‌های متن‌باز در بیلد CI:
+            - **Xray \`v26.12.22\`** (\`2dust/AndroidLibXrayLite\`)
+            - **Aether \`v2.5.0\`** (\`CluvexStudio/Aether\`، بررسی‌شده با SHA-256)
+            - **Geph** (آخرین نسخهٔ امضاشدهٔ رسمی در صورت در دسترس بودن آینه، با fallback امن به \`22b97b2\`)
+            - **\`@patterniha/Serverless-for-Iran\` \`v68\`** (\`oob\`، \`fragA\`، \`fragB\` + نسخه‌های directDNS گوگل، کلادفلر و ادگارد)
+            - **\`Loyalsoldier/v2ray-rules-dat\`** و **\`Chocolate4U/Iran-v2ray-rules\`** (آخرین نسخه، بررسی‌شده با SHA-256)
           - شناسهٔ بستهٔ مستقل (\`${APP_ID}\`) برای نصب هم‌زمان بدون تداخل.
           - تمام هسته‌های اصلی (Xray، Psiphon، Aether، Geph، Tor، AmneziaWG، Windscribe، URnetwork، Gereh/Telegram) کاملاً فعال و راستی‌آزمایی‌شده با \`apksigner\`.
           - شخصی‌سازی ساده از طریق \`customize.properties\` و بازساخت خودکار با GitHub Actions.
