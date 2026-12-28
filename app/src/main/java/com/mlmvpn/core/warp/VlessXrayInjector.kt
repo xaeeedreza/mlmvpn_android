@@ -77,6 +77,8 @@ private class UidProcessFinder(private val context: Context) : libv2ray.ProcessF
  */
 internal class LocalXrayCore(private val fd: Int, private val onLog: ((String) -> Unit)? = null) {
     private var controller: libv2ray.CoreController? = null
+    private val statsLock = Any()
+    private val pendingTraffic = HashMap<String, Long>()
 
     /** Copy geosite.dat / geoip.dat from assets into filesDir if missing (xray reads them from there). */
     private fun ensureGeoData(context: Context) {
@@ -99,6 +101,7 @@ internal class LocalXrayCore(private val fd: Int, private val onLog: ((String) -
     }
 
     fun start(context: Context, config: String): Boolean = try {
+        synchronized(statsLock) { pendingTraffic.clear() }
         // Ensure geosite.dat / geoip.dat exist in filesDir before starting the core. Configs
         // that use geosite:/geoip: routing rules (e.g. the Iran default configs with
         // geosite:category-ir) otherwise fail with "failed to open geosite.dat: no such file".
@@ -120,12 +123,33 @@ internal class LocalXrayCore(private val fd: Int, private val onLog: ((String) -
             Log.e("VlessXrayInjector", "Error stopping Xray core", e)
         }
         controller = null
+        synchronized(statsLock) { pendingTraffic.clear() }
     }
 
     /** Down plus up through [tag] since the last read (the core resets its counters on a read). */
     fun traffic(tag: String): Long {
         val c = controller ?: return 0L
-        return runCatching { c.queryStats(tag, "downlink") + c.queryStats(tag, "uplink") }.getOrDefault(0L)
+        return runCatching {
+            synchronized(statsLock) {
+                // AndroidLibXrayLite v26.12.22 replaced queryStats(tag, dir) with a single
+                // atomic snapshot that resets all outbound counters: "tag,direction,value;".
+                val raw = c.queryAllOutboundTrafficStats()
+                if (!raw.isNullOrEmpty()) {
+                    for (entry in raw.split(';')) {
+                        if (entry.isEmpty()) continue
+                        val parts = entry.split(',')
+                        if (parts.size < 3) continue
+                        val bytes = parts.last().toLongOrNull() ?: continue
+                        val dir = parts[parts.size - 2]
+                        if (bytes > 0L && (dir == "downlink" || dir == "uplink")) {
+                            val name = parts.subList(0, parts.size - 2).joinToString(",")
+                            pendingTraffic[name] = (pendingTraffic[name] ?: 0L) + bytes
+                        }
+                    }
+                }
+                pendingTraffic.remove(tag) ?: 0L
+            }
+        }.getOrDefault(0L)
     }
 }
 
